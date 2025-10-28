@@ -1,0 +1,20 @@
+[package]
+name = "flowtr"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+pollster = "0.4.0"
+vello_hybrid = { git = "https://github.com/theoparis/vello", branch = "push-ovmonxrlonso" }
+vello_common = { git = "https://github.com/theoparis/vello", branch = "push-ovmonxrlonso" }
+wgpu = "27.0.1"
+winit = "0.30.12"
+parley = "0.6.0"
+bytemuck = "1.24.0"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package."flowtr"]
+opt-level = 1
