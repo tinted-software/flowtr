@@ -172,8 +172,9 @@ impl App {
         }
     }
 
-    fn get_or_create_text_layout(&mut self, text: &str) -> &Layout<ColorBrush> {
-        if !self.text_cache.contains_key(text) {
+    fn get_or_create_text_layout(&mut self, text: &str, zoom_scale: f64) -> &Layout<ColorBrush> {
+        let cache_key = format!("{}:{}", text, zoom_scale);
+        if !self.text_cache.contains_key(&cache_key) {
             let mut builder =
                 self.layout_context
                     .ranged_builder(&mut self.font_context, text, 1.0, true);
@@ -181,17 +182,17 @@ impl App {
             builder.push_default(StyleProperty::LineHeight(
                 parley::LineHeight::FontSizeRelative(1.3),
             ));
-            builder.push_default(StyleProperty::FontSize(18.0));
+            builder.push_default(StyleProperty::FontSize((18.0 * zoom_scale) as f32));
 
             let mut layout: Layout<ColorBrush> = builder.build(text);
-            let max_advance = Some(400.0);
+            let max_advance = Some((400.0 * zoom_scale) as f32);
             layout.break_all_lines(max_advance);
             layout.align(max_advance, Alignment::Justify, AlignmentOptions::default());
 
-            self.text_cache.insert(text.to_string(), layout);
+            self.text_cache.insert(cache_key.clone(), layout);
         }
 
-        self.text_cache.get(text).unwrap()
+        self.text_cache.get(&cache_key).unwrap()
     }
 
     fn screen_to_world(&self, pt: Point) -> Point {
@@ -201,10 +202,23 @@ impl App {
     fn render(&mut self) {
         if self.dragging_node.is_none() {
             let node_titles: Vec<String> = self.nodes.iter().map(|n| n.title.clone()).collect();
+            let zoom_scale = self.camera.as_coeffs()[0].hypot(self.camera.as_coeffs()[1]);
             for title in &node_titles {
-                self.get_or_create_text_layout(title);
+                self.get_or_create_text_layout(title, zoom_scale);
             }
         }
+
+        let zoom_scale = self.camera.as_coeffs()[0].hypot(self.camera.as_coeffs()[1]);
+        let node_titles: Vec<String> = self.nodes.iter().map(|node| node.title.clone()).collect();
+        let node_title_layouts: Vec<_> = node_titles
+            .iter()
+            .map(|title| {
+                (
+                    title.clone(),
+                    self.get_or_create_text_layout(title, zoom_scale) as *const Layout<ColorBrush>,
+                )
+            })
+            .collect();
 
         if let Some(ctx) = &mut self.context {
             let width = ctx.config.width;
@@ -303,31 +317,42 @@ impl App {
                 scene.set_paint(Brush::Solid(Color::from_rgb8(80, 80, 90)));
                 scene.stroke_path(&node_rect.to_path(0.1));
 
-                // Node header
-                let header_rect = RoundedRect::from_rect(
+                // Node header and title rendered in screen space
+                let node_screen_pos = self.camera * node.pos;
+                // Calculate zoom scale from camera affine (assume uniform scaling)
+                let zoom_scale = self.camera.as_coeffs()[0].hypot(self.camera.as_coeffs()[1]);
+                let header_width = node.size.0 * zoom_scale;
+                let header_height = 30.0 * zoom_scale;
+                let header_screen_rect = RoundedRect::from_rect(
                     Rect::new(
-                        node.pos.x,
-                        node.pos.y,
-                        node.pos.x + node.size.0,
-                        node.pos.y + 30.0,
+                        node_screen_pos.x,
+                        node_screen_pos.y,
+                        node_screen_pos.x + header_width,
+                        node_screen_pos.y + header_height,
                     ),
-                    8.0,
+                    8.0 * zoom_scale,
                 );
 
                 scene.set_fill_rule(Fill::NonZero);
                 scene.set_paint(Brush::Solid(Color::from_rgb8(80, 80, 90)));
-                scene.set_transform(transform);
-                scene.fill_path(&header_rect.to_path(0.1));
+                scene.set_transform(Affine::IDENTITY);
+                scene.fill_path(&header_screen_rect.to_path(0.1));
 
-                // Node title
+                // Node title (rendered in screen space)
                 {
-                    let layout = self.text_cache.get(&node.title).unwrap();
+                    // Find precomputed layout for this node
+                    let layout_ptr = node_title_layouts
+                        .iter()
+                        .find(|(title, _)| title == &node.title)
+                        .unwrap()
+                        .1;
+                    let layout = unsafe { &*layout_ptr };
 
                     for line in layout.lines() {
                         for item in line.items() {
                             if let PositionedLayoutItem::GlyphRun(glyph_run) = item {
-                                let mut run_x = node.pos.x as f32 + 8.0 - glyph_run.offset();
-                                let run_y = node.pos.y as f32 + 4.0 + glyph_run.baseline();
+                                let mut run_x = node_screen_pos.x as f32 + 8.0 - glyph_run.offset();
+                                let run_y = node_screen_pos.y as f32 + 4.0 + glyph_run.baseline();
                                 let glyphs = glyph_run.glyphs().map(|glyph| {
                                     let glyph_x = run_x + glyph.x;
                                     let glyph_y = run_y - glyph.y;
@@ -350,7 +375,7 @@ impl App {
                                 scene.set_paint(style.brush.color);
                                 scene
                                     .glyph_run(font)
-                                    .glyph_transform(transform)
+                                    .glyph_transform(Affine::IDENTITY)
                                     .font_size(font_size)
                                     .normalized_coords(normalized_coords)
                                     .hint(true)
