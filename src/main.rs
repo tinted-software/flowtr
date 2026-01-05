@@ -1,4 +1,3 @@
-use parley::swash::text;
 use parley::{
     Alignment, AlignmentOptions, FontContext, FontFamily, Layout, LayoutContext,
     PositionedLayoutItem, StyleProperty,
@@ -9,7 +8,7 @@ use vello_common::color::palette::css::WHITE;
 use vello_common::color::{AlphaColor, Srgb};
 use vello_common::glyph::Glyph;
 use vello_common::kurbo::{Affine, BezPath, Circle, Point, Rect, RoundedRect, Shape, Stroke};
-use vello_common::peniko::{Blob, Brush, Color, Fill, FontData};
+use vello_common::peniko::{Brush, Color, Fill};
 use vello_hybrid::{Renderer, Scene};
 use winit::application::ApplicationHandler;
 use winit::event::*;
@@ -73,7 +72,6 @@ impl Node {
 }
 
 // Connection between nodes
-#[derive(Clone)]
 pub struct Connection {
     pub from_node: usize,
     pub from_output: usize,
@@ -96,7 +94,6 @@ struct App {
     layout_context: LayoutContext<ColorBrush>,
     font_context: FontContext,
     text_cache: HashMap<String, Layout<ColorBrush>>,
-    needs_redraw: bool,
     last_cursor_position: Point,
 }
 
@@ -110,39 +107,30 @@ struct RenderContext {
 
 impl App {
     fn new() -> Self {
-        let mut nodes = Vec::new();
-
-        nodes.push(Node::new(
-            0,
-            Point::new(100.0, 100.0),
-            "Input",
-            vec![],
-            vec!["Value", "Color"],
-        ));
-
-        nodes.push(Node::new(
-            1,
-            Point::new(400.0, 80.0),
-            "Transform",
-            vec!["Input", "Factor"],
-            vec!["Output"],
-        ));
-
-        nodes.push(Node::new(
-            2,
-            Point::new(400.0, 250.0),
-            "Color Mix",
-            vec!["Color A", "Color B", "Mix"],
-            vec!["Result"],
-        ));
-
-        nodes.push(Node::new(
-            3,
-            Point::new(700.0, 150.0),
-            "Output",
-            vec!["Final"],
-            vec![],
-        ));
+        let nodes = vec![
+            Node::new(
+                0,
+                Point::new(100.0, 100.0),
+                "Input",
+                vec![],
+                vec!["Value", "Color"],
+            ),
+            Node::new(
+                1,
+                Point::new(400.0, 80.0),
+                "Transform",
+                vec!["Input", "Factor"],
+                vec!["Output"],
+            ),
+            Node::new(
+                2,
+                Point::new(400.0, 250.0),
+                "Color Mix",
+                vec!["Color A", "Color B", "Mix"],
+                vec!["Result"],
+            ),
+            Node::new(3, Point::new(700.0, 150.0), "Output", vec!["Final"], vec![]),
+        ];
 
         // Create example connections
         let connections = vec![
@@ -180,7 +168,6 @@ impl App {
             layout_context: LayoutContext::new(),
             font_context: FontContext::new(),
             text_cache: HashMap::new(),
-            needs_redraw: true,
             last_cursor_position: Point::ZERO,
         }
     }
@@ -342,12 +329,12 @@ impl App {
                                 let mut run_x = node.pos.x as f32 + 8.0 - glyph_run.offset();
                                 let run_y = node.pos.y as f32 + 4.0 + glyph_run.baseline();
                                 let glyphs = glyph_run.glyphs().map(|glyph| {
-                                    let glyph_x = run_x + glyph.x as f32;
-                                    let glyph_y = run_y - glyph.y as f32;
+                                    let glyph_x = run_x + glyph.x;
+                                    let glyph_y = run_y - glyph.y;
                                     run_x += glyph.advance;
 
                                     Glyph {
-                                        id: glyph.id as u32,
+                                        id: glyph.id,
                                         x: glyph_x,
                                         y: glyph_y,
                                     }
@@ -373,7 +360,6 @@ impl App {
                     }
                 }
 
-                // Input sockets
                 for (i, _input) in node.inputs.iter().enumerate() {
                     let pos = node.input_socket_pos(i);
                     scene.set_transform(transform);
@@ -382,7 +368,6 @@ impl App {
                     scene.fill_path(&Circle::new(pos, 6.0).to_path(0.1));
                 }
 
-                // Output sockets
                 for (i, _output) in node.outputs.iter().enumerate() {
                     let pos = node.output_socket_pos(i);
                     scene.set_transform(transform);
@@ -392,10 +377,7 @@ impl App {
                 }
             }
 
-            let render_size = vello_hybrid::RenderSize {
-                width: width.into(),
-                height: height.into(),
-            };
+            let render_size = vello_hybrid::RenderSize { width, height };
             let mut encoder = ctx
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -476,8 +458,8 @@ impl ApplicationHandler for App {
             &device,
             &vello_hybrid::RenderTargetConfig {
                 format: config.format,
-                width: config.width.into(),
-                height: config.height.into(),
+                width: config.width,
+                height: config.height,
             },
         );
 
